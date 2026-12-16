@@ -21,7 +21,9 @@ type Ole struct {
 func Open(reader io.ReadSeeker, charset string) (ole *Ole, err error) {
 	var header *Header
 	var hbts = make([]byte, 512)
-	reader.Read(hbts)
+	if _, err = io.ReadFull(reader, hbts); err != nil {
+		return nil, err
+	}
 	if header, err = parseHeader(hbts); err == nil {
 		ole = new(Ole)
 		ole.reader = reader
@@ -80,7 +82,12 @@ func (o *Ole) readMSAT() error {
 		}
 	}
 
+	visited := map[uint32]bool{}
 	for sid := o.header.Difstart; sid != ENDOFCHAIN; {
+		if visited[sid] {
+			return ErrCorruptChain
+		}
+		visited[sid] = true
 		if sector, err := o.sector_read(sid); err == nil {
 			sids := sector.MsatValues(o.Lsector)
 
@@ -120,12 +127,12 @@ func (o *Ole) readMSAT() error {
 }
 
 func (o *Ole) stream_read(sid uint32, size uint32) *StreamReader {
-	return &StreamReader{o.SecID, sid, o.reader, sid, 0, o.Lsector, int64(size), 0, sector_pos}
+	return &StreamReader{o.SecID, sid, o.reader, sid, 0, o.Lsector, int64(size), 0, sector_pos, 0}
 }
 
 func (o *Ole) short_stream_read(sid uint32, size uint32, startSecId uint32) *StreamReader {
-	ssatReader := &StreamReader{o.SecID, startSecId, o.reader, sid, 0, o.Lsector, int64(uint32(len(o.SSecID)) * o.Lssector), 0, sector_pos}
-	return &StreamReader{o.SSecID, sid, ssatReader, sid, 0, o.Lssector, int64(size), 0, short_sector_pos}
+	ssatReader := &StreamReader{o.SecID, startSecId, o.reader, sid, 0, o.Lsector, int64(uint32(len(o.SSecID)) * o.Lssector), 0, sector_pos, 0}
+	return &StreamReader{o.SSecID, sid, ssatReader, sid, 0, o.Lssector, int64(size), 0, short_sector_pos, 0}
 }
 
 func (o *Ole) sector_read(sid uint32) (Sector, error) {
@@ -138,13 +145,16 @@ func (o *Ole) short_sector_read(sid uint32) (Sector, error) {
 
 func (o *Ole) sector_read_internal(sid, size uint32) (Sector, error) {
 	pos := sector_pos(sid, size)
-	if _, err := o.reader.Seek(int64(pos), 0); err == nil {
-		var bts = make([]byte, size)
-		o.reader.Read(bts)
-		return Sector(bts), nil
-	} else {
+	if _, err := o.reader.Seek(int64(pos), io.SeekStart); err != nil {
 		return nil, err
 	}
+	bts := make([]byte, size)
+	// io.ReadFull reports short reads as an error, otherwise a truncated or
+	// corrupt file would silently yield zero-filled sectors.
+	if _, err := io.ReadFull(o.reader, bts); err != nil {
+		return nil, err
+	}
+	return Sector(bts), nil
 }
 
 func sector_pos(sid uint32, size uint32) uint32 {
