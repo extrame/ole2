@@ -83,7 +83,9 @@ func (o *Ole) readMSAT() error {
 	}
 
 	visited := map[uint32]bool{}
-	for sid := o.header.Difstart; sid != ENDOFCHAIN; {
+	// FREESECT is not a sector id; some legacy files (old Apple Numbers)
+	// store it as Difstart.
+	for sid := o.header.Difstart; sid != ENDOFCHAIN && sid != FREESECT; {
 		if visited[sid] {
 			return ErrCorruptChain
 		}
