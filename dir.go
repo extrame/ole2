@@ -29,7 +29,25 @@ type File struct {
 	Proptype  uint32
 }
 
+// Name returns the name of the stream or storage. The length of the name is
+// stored in the file, so a crafted document can name a length the field does
+// not hold: the name is cut to what the field can carry instead of making the
+// reader panic. The length counts the terminating null, so the name itself
+// holds one unit less than the length names.
 func (d *File) Name() string {
-	runes := utf16.Decode(d.NameBts[:d.Bsize/2-1])
+	units := int(d.Bsize) / 2
+	if units > len(d.NameBts) {
+		units = len(d.NameBts)
+	}
+	if units == 0 {
+		return ""
+	}
+	runes := utf16.Decode(d.NameBts[:units-1])
+	for i, r := range runes {
+		if r == 0 {
+			runes = runes[:i]
+			break
+		}
+	}
 	return string(runes)
 }
