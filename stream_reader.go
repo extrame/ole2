@@ -23,6 +23,12 @@ type StreamReader struct {
 	offset           int64
 	sector_pos       func(uint32, uint32) uint32
 	chain_steps      int // sectors followed in the current Read/Seek, bounds cyclic chains
+	// sector holds the bytes of the sector the reader is positioned in. A
+	// record is read in many small pieces, and reading each piece from the
+	// file again costs a seek and a read per piece; keeping the sector
+	// turns that into one read per sector.
+	sector     []byte
+	sector_len int
 }
 
 // follow moves to the next sector of the chain, failing instead of looping
@@ -33,6 +39,27 @@ func (r *StreamReader) follow() error {
 		return ErrCorruptChain
 	}
 	r.offset_of_sector = r.sat[r.offset_of_sector]
+	return nil
+}
+
+// load_sector reads the sector the reader is positioned in, unless it is
+// already held.
+func (r *StreamReader) load_sector() error {
+	if r.sector != nil {
+		return nil
+	}
+	pos := r.sector_pos(r.offset_of_sector, r.size_sector)
+	if _, err := r.reader.Seek(int64(pos), 0); err != nil {
+		return err
+	}
+	buf := make([]byte, r.size_sector)
+	n, err := io.ReadFull(r.reader, buf)
+	if err != nil && err != io.ErrUnexpectedEOF {
+		// The file ends before the sector does, so there is nothing to serve.
+		return err
+	}
+	r.sector = buf[:n]
+	r.sector_len = n
 	return nil
 }
 
@@ -53,39 +80,46 @@ func (r *StreamReader) Read(p []byte) (n int, err error) {
 		}
 	}
 	defer func() { r.offset += int64(n) }()
-	pos := r.sector_pos(r.offset_of_sector, r.size_sector) + r.offset_in_sector
-	r.reader.Seek(int64(pos), 0)
 	readed := uint32(0)
-	for remainLen := uint32(len(p)) - readed; remainLen > r.size_sector-r.offset_in_sector; remainLen = uint32(len(p)) - readed {
-		if n, err := r.reader.Read(p[readed : readed+r.size_sector-r.offset_in_sector]); err != nil {
-			return int(readed) + n, err
-		} else {
-			readed += uint32(n)
+	for uint32(len(p))-readed > 0 {
+		if err := r.load_sector(); err != nil {
+			return int(readed), err
+		}
+		if r.offset_in_sector >= uint32(r.sector_len) {
+			// The sector is used up, so the chain moves on to the next one.
 			r.offset_in_sector = 0
+			r.sector_len = 0
+			r.sector = nil
 			if err := r.follow(); err != nil {
 				return int(readed), err
 			}
 			if r.offset_of_sector == ENDOFCHAIN {
 				return int(readed), io.EOF
 			}
-			pos := r.sector_pos(r.offset_of_sector, r.size_sector) + r.offset_in_sector
-			r.reader.Seek(int64(pos), 0)
+			continue
 		}
-	}
-	if n, err := r.reader.Read(p[readed:len(p)]); err == nil {
-		r.offset_in_sector += uint32(n)
-		if DEBUG {
-			log.Printf("pos:%x,bit:% X", r.offset_of_sector, p)
+		available := uint32(r.sector_len) - r.offset_in_sector
+		wanted := uint32(len(p)) - readed
+		take := available
+		if wanted < take {
+			take = wanted
 		}
-		return len(p), nil
-	} else {
-		return int(readed) + n, err
+		copy(p[readed:readed+take], r.sector[r.offset_in_sector:r.offset_in_sector+take])
+		readed += take
+		r.offset_in_sector += take
 	}
-
+	if DEBUG {
+		log.Printf("pos:%x,bit:% X", r.offset_of_sector, p)
+	}
+	return len(p), nil
 }
 
 func (r *StreamReader) Seek(offset int64, whence int) (offset_result int64, err error) {
 	r.chain_steps = 0
+	// The sector the reader holds belongs to the position it was read at, so a
+	// seek away from it leaves the cache behind.
+	r.sector = nil
+	r.sector_len = 0
 
 	if whence == 0 {
 		r.offset_of_sector = r.start

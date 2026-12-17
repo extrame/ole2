@@ -129,12 +129,36 @@ func (o *Ole) readMSAT() error {
 }
 
 func (o *Ole) stream_read(sid uint32, size uint32) *StreamReader {
-	return &StreamReader{o.SecID, sid, o.reader, sid, 0, o.Lsector, int64(size), 0, sector_pos, 0}
+	return &StreamReader{
+		sat:              o.SecID,
+		start:            sid,
+		reader:           o.reader,
+		offset_of_sector: sid,
+		size_sector:      o.Lsector,
+		size:             int64(size),
+		sector_pos:       sector_pos,
+	}
 }
 
 func (o *Ole) short_stream_read(sid uint32, size uint32, startSecId uint32) *StreamReader {
-	ssatReader := &StreamReader{o.SecID, startSecId, o.reader, sid, 0, o.Lsector, int64(uint32(len(o.SSecID)) * o.Lssector), 0, sector_pos, 0}
-	return &StreamReader{o.SSecID, sid, ssatReader, sid, 0, o.Lssector, int64(size), 0, short_sector_pos, 0}
+	ssatReader := &StreamReader{
+		sat:              o.SecID,
+		start:            startSecId,
+		reader:           o.reader,
+		offset_of_sector: sid,
+		size_sector:      o.Lsector,
+		size:             int64(uint32(len(o.SSecID)) * o.Lssector),
+		sector_pos:       sector_pos,
+	}
+	return &StreamReader{
+		sat:              o.SSecID,
+		start:            sid,
+		reader:           ssatReader,
+		offset_of_sector: sid,
+		size_sector:      o.Lssector,
+		size:             int64(size),
+		sector_pos:       short_sector_pos,
+	}
 }
 
 func (o *Ole) sector_read(sid uint32) (Sector, error) {
