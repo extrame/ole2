@@ -397,7 +397,7 @@ func (w *Writer) dirEntries(d *document) []dirEntry {
 	sort.Slice(order, func(a, b int) bool {
 		return nameLess(entries[order[a]].name, entries[order[b]].name)
 	})
-	entries[0].child = uint32(arrange(entries, order))
+	entries[0].child = arrange(entries, order)
 	return entries
 }
 
@@ -419,16 +419,16 @@ func nameLess(a, b string) bool {
 // of its root. Every node is marked black; readers walk the tree by name and do
 // not inspect the colour, which only matters for the balancing rules of the
 // format.
-func arrange(entries []dirEntry, order []int) int {
+func arrange(entries []dirEntry, order []int) uint32 {
 	if len(order) == 0 {
-		return int(noStream)
+		return noStream
 	}
 	mid := len(order) / 2
 	idx := order[mid]
-	entries[idx].left = uint32(arrange(entries, order[:mid]))
-	entries[idx].right = uint32(arrange(entries, order[mid+1:]))
+	entries[idx].left = arrange(entries, order[:mid])
+	entries[idx].right = arrange(entries, order[mid+1:])
 	entries[idx].color = 1
-	return idx
+	return uint32(idx)
 }
 
 type dirEntry struct {
